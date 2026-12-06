@@ -29,6 +29,7 @@ import re
 import sqlite3
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
@@ -135,10 +136,21 @@ THROTTLE_SECONDS = 4     # be polite to the API
 # ------------------------------------------------------------------
 
 
-def http_get(url):
+def http_get(url, attempts=4):
+    # Apple's Search API sometimes answers a valid request with 404/403/5xx,
+    # mostly when throttling cloud IPs (GitHub runners). Back off and retry.
     req = urllib.request.Request(url, headers={"User-Agent": "aso-monitor/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.URLError as e:  # HTTPError is a subclass
+            if attempt == attempts:
+                raise
+            wait = 20 * attempt
+            print(f"  ! {e} on attempt {attempt}/{attempts}, retrying in {wait}s",
+                  flush=True)
+            time.sleep(wait)
 
 
 def keyword_rank(term, country, app_id):
